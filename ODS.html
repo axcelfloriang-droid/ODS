@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <title>Laboratorio de Investigación Molecular y Botánica Avanzada</title>
+    <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+    <style>
+      body { margin: 0; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+
+    <script>
+    // Componente: Planta Procedural Escalatizada (Más Grande)
+    AFRAME.registerComponent('planta-procedural', {
+      init: function () {
+        const plantGroup = new THREE.Group();
+
+        // 1. TEXTURA PROCEDURAL (Nervaduras)
+        const canvas = document.createElement('canvas');
+        canvas.width = 512; canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#808080';
+        ctx.fillRect(0, 0, 512, 256);
+        ctx.lineWidth = 6; ctx.strokeStyle = '#000000';
+        ctx.beginPath(); ctx.moveTo(0, 128); ctx.lineTo(512, 128); ctx.stroke();
+        ctx.lineWidth = 2; ctx.strokeStyle = '#404040';
+        for (let i = 32; i < 512; i += 32) {
+            ctx.beginPath(); ctx.moveTo(i, 128); ctx.lineTo(i + 60, 32); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(i, 128); ctx.lineTo(i + 60, 224); ctx.stroke();
+        }
+        const leafBumpMap = new THREE.CanvasTexture(canvas);
+
+        // 2. MATERIALES
+        const stemMaterial = new THREE.MeshStandardMaterial({
+            color: 0x1a331e, roughness: 0.85, metalness: 0.05
+        });
+        const leafMaterial = new THREE.MeshStandardMaterial({
+            color: 0x2d5a27, roughness: 0.5, metalness: 0.1,
+            bumpMap: leafBumpMap, bumpScale: 0.015, side: THREE.DoubleSide
+        });
+
+        // MACETA MÁS GRANDE (Escala aumentada para los estantes)
+        const pot = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.28, 0.18, 0.38, 32),
+            new THREE.MeshStandardMaterial({ color: 0x16161a, roughness: 0.6, metalness: 0.5 })
+        );
+        pot.position.y = 0.19;
+        pot.castShadow = true; pot.receiveShadow = true;
+        plantGroup.add(pot);
+
+        // 3. TALLO CURVO MÁS GRANDE Y ALTO
+        const stemCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0, 0.3, 0),
+            new THREE.Vector3(0.06, 0.7, 0.03),
+            new THREE.Vector3(-0.03, 1.1, -0.02),
+            new THREE.Vector3(0.015, 1.45, 0.015)
+        ]);
+
+        const baseStemRadius = 0.026; // Tallo más grueso
+        const stemSegments = 50;
+        const radialSegments = 16;
+        const stemGeometry = new THREE.TubeGeometry(stemCurve, stemSegments, baseStemRadius, radialSegments, false);
+        
+        const posAttribute = stemGeometry.attributes.position;
+        for (let i = 0; i < posAttribute.count; i++) {
+            let y = posAttribute.getY(i);
+            let factor = (y - 0.3) / 1.15;
+            factor = Math.max(0, Math.min(1, factor)); 
+            let widthScale = 1.0 - (factor * 0.75); 
+            let u = Math.floor(i / (radialSegments + 1)) / stemSegments;
+            let center = stemCurve.getPointAt(u);
+            
+            posAttribute.setX(i, center.x + (posAttribute.getX(i) - center.x) * widthScale);
+            posAttribute.setZ(i, center.z + (posAttribute.getZ(i) - center.z) * widthScale);
+        }
+        stemGeometry.computeVertexNormals();
+
+        const mainStem = new THREE.Mesh(stemGeometry, stemMaterial);
+        mainStem.castShadow = true;
+        plantGroup.add(mainStem);
+
+        // 4. GEOMETRÍA DE LA HOJA MÁS GRANDE
+        const createDetailedLeafGeometry = () => {
+            const geom = new THREE.PlaneGeometry(0.55, 0.22, 16, 8); // Dimensiones incrementadas
+            geom.translate(0.275, 0, 0); 
+            const pos = geom.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+                let x = pos.getX(i); let y = pos.getY(i);
+                let progressX = x / 0.55; 
+                let widthFactor = Math.sin(progressX * Math.PI); 
+                pos.setY(i, y * widthFactor);
+                let drop = -0.14 * Math.pow(progressX, 2);
+                pos.setZ(i, pos.getZ(i) + drop);
+                let fold = -0.022 * (1.0 - Math.pow(y / 0.11, 2)) * (1.0 - progressX);
+                pos.setZ(i, pos.getZ(i) + fold);
+            }
+            geom.computeVertexNormals();
+            return geom;
+        };
+        const detailedLeafGeom = createDetailedLeafGeometry();
+
+        // 5. DISTRIBUCIÓN DE HOJAS ALINEADAS
+        const totalLeaves = 24; // Dos hojas extra para rellenar la altura agregada
+        const goldenAngle = 137.5 * (Math.PI / 180);
+
+        for (let i = 0; i < totalLeaves; i++) {
+            const leafContainer = new THREE.Group();
+            const t = 0.18 + (i / totalLeaves) * 0.78;
+            const leafPos = stemCurve.getPointAt(t);
+            leafContainer.position.copy(leafPos);
+
+            const tangent = stemCurve.getTangentAt(t).normalize();
+            const upVector = new THREE.Vector3(0, 1, 0);
+            leafContainer.quaternion.setFromUnitVectors(upVector, tangent);
+
+            const leafPivot = new THREE.Group();
+            leafPivot.rotation.y = i * goldenAngle; 
+            leafPivot.rotation.z = 0.38 + (1.0 - t) * 0.45; 
+
+            const leafMesh = new THREE.Mesh(detailedLeafGeom, leafMaterial);
+            leafMesh.rotation.x = -Math.PI / 2; 
+            leafMesh.rotation.y = (Math.random() - 0.5) * 0.05;
+
+            const currentStemRadius = baseStemRadius * (1.0 - (t * 0.75));
+            leafMesh.position.x = currentStemRadius * 0.8;
+
+            const currentScale = (1.2 - (t * 0.5)) * 1.25; // Escala individual de hojas ampliada
+            leafMesh.scale.set(currentScale, currentScale * 0.9, currentScale);
+            
+            leafPivot.add(leafMesh);
+            leafContainer.add(leafPivot);
+            plantGroup.add(leafContainer);
+        }
+
+        this.el.setObject3D('mesh', plantGroup);
+        this.plantGroup = plantGroup;
+      },
+      tick: function (time) {
+        if (!this.plantGroup) return;
+        const t = time * 0.001;
+        this.plantGroup.children.forEach((child, index) => {
+            if (index > 1) { 
+                const pivot = child.children[0];
+                if(pivot) {
+                    pivot.rotation.z += Math.sin(t + index) * 0.0003;
+                    pivot.rotation.y += Math.cos(t * 0.7 + index) * 0.0001;
+                }
+            }
+        });
+      }
+    });
+
+    // Componente: Flujo de agua procedural
+    AFRAME.registerComponent('crystal-fix', {
+      init: function () {
+        this.el.addEventListener('model-loaded', () => this.applyWaterFlow());
+        this.el.addEventListener('object3dset', () => this.applyWaterFlow());
+        this.applyWaterFlow();
+      },
+      applyWaterFlow: function() {
+        const obj3D = this.el.object3D;
+        if (!obj3D) return;
+        
+        const canvas = document.createElement('canvas');
+        canvas.width = 256; canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 256, 0);
+        
+        for(let x = 0; x <= 256; x += 32) {
+          const intensity = Math.floor(130 + Math.random() * 125);
+          const ratio = Math.min(x / 256, 1);
+          grad.addColorStop(ratio, `rgba(${intensity}, ${intensity}, 255, ${0.1 + Math.random()*0.4})`);
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 256, 256);
+        
+        for (let i = 0; i < 40; i++) {
+          const sx = Math.random() * 256;
+          const sy = Math.random() * 256;
+          const r = 2 + Math.random() * 5;
+          const radGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+          radGrad.addColorStop(0, 'rgba(255, 255, 255, 0.7)');
+          radGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = radGrad;
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI*2); ctx.fill();
+        }
+        
+        this.waterTexture = new THREE.CanvasTexture(canvas);
+        this.waterTexture.wrapS = THREE.RepeatWrapping;
+        this.waterTexture.wrapT = THREE.RepeatWrapping;
+        this.waterTexture.repeat.set(2, 5);
+        
+        obj3D.traverse((node) => {
+          if (node.isMesh) {
+            node.renderOrder = 2;
+            node.material.depthWrite = false;
+            node.material = new THREE.MeshStandardMaterial({
+              color: '#00ffcc', roughness: 0.1, metalness: 0.3,
+              transparent: true, opacity: 0.4, alphaMap: this.waterTexture,
+              side: THREE.DoubleSide
+            });
+            node.material.needsUpdate = true;
+          }
+        });
+      },
+      tick: function(time, timeDelta) {
+        if (this.waterTexture) {
+          this.waterTexture.offset.y -= (timeDelta / 1000) * 0.18;
+          this.waterTexture.offset.x = Math.sin(time / 1500) * 0.02;
+        }
+      }
+    });
+
+    // Componente: Generador de humo/fluidos
+    AFRAME.registerComponent('smoke-generator', {
+      schema: {
+        count: { type: 'int', default: 180 },
+        color: { type: 'color', default: '#a5f3fc' },
+        speed: { type: 'number', default: 1.5 },    
+        lifetime: { type: 'number', default: 5.5 }
+      },
+      init: function () {
+        this.particles = [];
+        const group = new THREE.Group();
+        const canvas = document.createElement('canvas');
+        canvas.width = 128; canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        
+        function drawSharpPuff(x, y, radius, opacity) {
+          const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+          grad.addColorStop(0, `rgba(255, 255, 255, ${opacity})`);
+          grad.addColorStop(0.4, `rgba(165, 243, 252, ${opacity * 0.85})`);
+          grad.addColorStop(0.75, `rgba(14, 116, 144, ${opacity * 0.3})`);
+          grad.addColorStop(0.9, `rgba(8, 51, 68, ${opacity * 0.05})`);
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
+        }
+        
+        const center = 64;
+        drawSharpPuff(center, center, 28, 0.9);
+        for (let i = 0; i < 7; i++) {
+          const angle = (i / 7) * Math.PI * 2;
+          const dist = 12 + Math.random() * 6;
+          const sx = center + Math.cos(angle) * dist;
+          const sy = center + Math.sin(angle) * dist;
+          const r = 6 + Math.random() * 8;
+          drawSharpPuff(sx, sy, r, 0.7);
+        }
+        
+        const texture = new THREE.CanvasTexture(canvas);
+        const geometry = new THREE.PlaneGeometry(1, 1);
+        const baseMaterial = new THREE.MeshBasicMaterial({
+          map: texture, color: new THREE.Color(this.data.color),
+          transparent: true, depthWrite: false, side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending
+        });
+
+        for (let i = 0; i < this.data.count; i++) {
+          const particleMaterial = baseMaterial.clone();
+          const mesh = new THREE.Mesh(geometry, particleMaterial);
+          group.add(mesh);
+          
+          const p = {
+            mesh: mesh, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+            rotSpeed: (Math.random() - 0.5) * 1.5, life: 0, maxLife: 0
+          };
+          this.resetParticle(p, true);
+          this.particles.push(p);
+        }
+        group.renderOrder = 1;
+        this.el.setObject3D('mesh', group);
+      },
+      resetParticle: function (p, isInit = false) {
+        p.maxLife = this.data.lifetime * (0.6 + Math.random() * 0.6);
+        p.life = isInit ? Math.random() * p.maxLife : p.maxLife;
+        p.x = (Math.random() - 0.5) * 0.12;
+        p.y = isInit ? Math.random() * 9.5 : 0.15;
+        p.z = (Math.random() - 0.5) * 0.12;
+        p.vx = (Math.random() - 0.5) * 0.35;
+        p.vy = this.data.speed * (0.8 + Math.random() * 0.4);
+        p.vz = (Math.random() - 0.5) * 0.35;
+        p.mesh.scale.setScalar(0.01);
+        p.mesh.rotation.z = Math.random() * Math.PI * 2;
+      },
+      tick: function (time, timeDelta) {
+        const dt = timeDelta / 1000;
+        if (dt > 0.1) return;
+        const camera = this.el.sceneEl.camera;
+        const maxRadius = 0.72;
+        
+        this.particles.forEach((p, i) => {
+          p.life -= dt;
+          if (p.life <= 0 || p.y > 9.7) {
+            this.resetParticle(p, false);
+          } else {
+            p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+            p.vx += Math.sin(time / 100 + i) * 0.1 * dt;
+            p.vz += Math.cos(time / 80 + i) * 0.1 * dt;
+            
+            const currentRadius = Math.sqrt(p.x * p.x + p.z * p.z);
+            if (currentRadius > maxRadius) {
+              const angle = Math.atan2(p.z, p.x);
+              p.x = Math.cos(angle) * maxRadius; p.z = Math.sin(angle) * maxRadius;
+              p.vx *= -0.5; p.vz *= -0.4;
+            }
+            
+            p.mesh.position.set(p.x, p.y, p.z);
+            const ageRatio = 1 - (p.life / p.maxLife);
+            const scaleFactor = Math.min(1.0, ageRatio / 0.15);
+            p.mesh.scale.setScalar((0.05 + ageRatio * 1.5) * scaleFactor);
+            
+            let opacity = 1;
+            if (ageRatio < 0.15) opacity = ageRatio / 0.15;
+            else if (p.y > 8.8) opacity = Math.max(0, 1 - ((p.y - 8.8) / 0.9));
+            else if (ageRatio > 0.5) opacity = 1 - ((ageRatio - 0.5) / 0.5);
+            
+            p.mesh.material.opacity = opacity * 0.75;
+            p.mesh.rotation.z += p.rotSpeed * dt;
+            
+            if (camera) {
+              p.mesh.lookAt(camera.position);
+              p.mesh.rotation.z += (i * 0.1);
+            }
+          }
+        });
+      }
+    });
+    </script>
+
+    <a-scene fog="type: exponential; color: #16191b; density: 0.025" vr-mode-ui="enabled: true">
+      
+      <a-sky color="#030303"></a-sky>
+
+      <!-- Suelo e Iluminación Estructural -->
+      <a-plane position="0 -0.1 -5" rotation="-90 0 0" width="30" height="40" color="#3a3e41" roughness="0.4" metalness="0.6"></a-plane>
+      <a-plane position="0 0.01 -5" rotation="-90 0 0" width="4" height="20" color="#1c1f21" roughness="0.7" metalness="0.8"></a-plane>
+      <a-plane position="-4 0.01 -5" rotation="-90 0 0" width="4" height="20" color="#0d0d0d" roughness="0.9" metalness="0.9"></a-plane>
+      <a-plane position="4 0.01 -5" rotation="-90 0 0" width="4" height="20" color="#0d0d0d" roughness="0.9" metalness="0.9"></a-plane>
+      <a-plane position="0 10 -5" rotation="90 0 0" width="30" height="40" color="#121416" roughness="0.6" metalness="0.5"></a-plane>
+
+      <!-- Paredes -->
+      <a-box position="0 5 -15" width="30" height="10" depth="0.5" color="#191c1e" roughness="0.6" metalness="0.2"></a-box>
+      <a-box position="0 5 5" width="30" height="10" depth="0.5" color="#191c1e" roughness="0.6" metalness="0.2"></a-box>
+      <a-box position="-15 5 -5" rotation="0 90 0" width="40" height="10" depth="0.5" color="#141618" roughness="0.7" metalness="0.3"></a-box>
+      <a-box position="15 5 -5" rotation="0 90 0" width="40" height="10" depth="0.5" color="#141618" roughness="0.7" metalness="0.3"></a-box>
+
+      <!-- Luces de Escenario -->
+      <a-box position="-13.5 9.8 -13.5" width="1.2" height="0.1" depth="1.2" color="#cc0000" material="emissive: #990000; emissiveIntensity: 1.5">
+        <a-light type="point" color="#ff1111" intensity="1.8" distance="12"></a-light>
+      </a-box>
+
+      <a-box position="8 9.8 -6" width="3" height="0.1" depth="3" color="#f0f0f0" material="emissive: #ffffff; emissiveIntensity: 1">
+        <a-light type="point" color="#ffffff" intensity="2.2" distance="20"></a-light>
+      </a-box>
+
+      <a-sphere position="0 2.2 -5.6" radius="0.1" color="#ff0000" material="emissive: #ff0000; emissiveIntensity: 8">
+        <a-light type="point" color="#ff3333" intensity="4" distance="15"></a-light>
+      </a-sphere>
+
+      <!-- Reactores Grandes -->
+      <a-entity position="-7 0 -4">
+        <a-cylinder radius="0.84" height="0.15" position="0 0.075 0" material="color: #0f1015; metalness: 0.9; roughness: 0.2"></a-cylinder>
+        <a-circle radius="0.8" rotation="-90 0 0" position="0 0.151 0" material="color: #00aeff; emissive: #00aeff; intensity: 2.5"></a-circle>
+        <a-cylinder radius="0.84" height="0.1" position="0 9.95 0" material="color: #0f1015; metalness: 0.9; roughness: 0.2"></a-cylinder>
+        <a-cylinder radius="0.8" height="9.75" position="0 5.025 0" open-ended="true" crystal-fix></a-cylinder>
+        <a-light type="point" color="#00aeff" intensity="4" distance="6.0" position="0 0.5 0"></a-light>
+        <a-entity smoke-generator="count: 150; color: #00aeff; speed: 1.3; lifetime: 5.5" position="0 0.15 0"></a-entity>
+      </a-entity>
+
+      <a-entity position="0 0 -7">
+        <a-cylinder radius="0.84" height="0.15" position="0 0.075 0" material="color: #0f1015; metalness: 0.9; roughness: 0.2"></a-cylinder>
+        <a-circle radius="0.8" rotation="-90 0 0" position="0 0.151 0" material="color: #ff0055; emissive: #ff0033; intensity: 2.5"></a-circle>
+        <a-cylinder radius="0.84" height="0.1" position="0 9.95 0" material="color: #0f1015; metalness: 0.9; roughness: 0.2"></a-cylinder>
+        <a-cylinder radius="0.8" height="9.75" position="0 5.025 0" open-ended="true" crystal-fix></a-cylinder>
+        <a-light type="point" color="#ff0055" intensity="5" distance="6.0" position="0 0.5 0"></a-light>
+        <a-entity smoke-generator="count: 180; color: #a5f3fc; speed: 1.5; lifetime: 5.8" position="0 0.15 0"></a-entity>
+      </a-entity>
+
+      <a-entity position="6 0 -10">
+        <a-cylinder radius="0.84" height="0.15" position="0 0.075 0" material="color: #0f1015; metalness: 0.9; roughness: 0.2"></a-cylinder>
+        <a-circle radius="0.8" rotation="-90 0 0" position="0 0.151 0" material="color: #ffaa00; emissive: #ffaa00; intensity: 2.5"></a-circle>
+        <a-cylinder radius="0.84" height="0.1" position="0 9.95 0" material="color: #0f1015; metalness: 0.9; roughness: 0.2"></a-cylinder>
+        <a-cylinder radius="0.8" height="9.75" position="0 5.025 0" open-ended="true" crystal-fix></a-cylinder>
+        <a-light type="point" color="#ffaa00" intensity="4" distance="6.0" position="0 0.5 0"></a-light>
+        <a-entity smoke-generator="count: 160; color: #ffaa00; speed: 1.6; lifetime: 5.2" position="0 0.15 0"></a-entity>
+      </a-entity>
+
+      <!-- Mesa de Trabajo Centrada Derecha -->
+      <a-box position="13.4 0.6 -1" rotation="0 -90 0" width="3.2" height="1.2" depth="1.2" color="#d1d5db" roughness="0.5">
+        <a-box position="-1 0.05 0" width="0.9" height="1.1" depth="1.22" color="#374151"></a-box>
+        <a-box position="0 0.05 0" width="0.9" height="1.1" depth="1.22" color="#1d4ed8"></a-box>
+        <a-box position="1 0.05 0" width="0.9" height="1.1" depth="1.22" color="#047857"></a-box>
+      </a-box>
+
+      <!-- Estructura del Panel de Iluminación del Estante -->
+      <a-box position="-14.7 7 -5" width="0.1" height="0.2" depth="14" color="#00ffff" material="emissive: #00ffff; emissiveIntensity: 4">
+        <a-light type="point" color="#00ffff" position="1 0 0" intensity="3" distance="18"></a-light>
+      </a-box>
+
+      <!-- ESTANTE BOTÁNICO COMPLETO CON PLANTAS PROCEDURALES NUEVAS -->
+      <a-entity position="-14.55 0 -5" id="estante-muestras">
+        <a-box position="0 4 0" width="0.15" height="8.5" depth="13" color="#1f2d1f"></a-box>
+        <a-box position="0.2 2 0" width="0.4" height="0.08" depth="11" color="#444"></a-box>
+        <a-box position="0.2 4.2 0" width="0.4" height="0.08" depth="11" color="#444"></a-box>
+        <a-box position="0.2 6.4 0" width="0.4" height="0.08" depth="11" color="#444"></a-box>
+
+        <!-- Fila Inferior (Y = 2.0)[span_3](start_span)[span_3](end_span) -->
+        <a-entity planta-procedural position="0.25 2.0 -4.5"></a-entity>
+        <a-entity planta-procedural position="0.25 2.0 -2.5"></a-entity>
+        <a-entity planta-procedural position="0.25 2.0 -0.5"></a-entity>
+        <a-entity planta-procedural position="0.25 2.0 1.5"></a-entity>
+        <a-entity planta-procedural position="0.25 2.0 3.5"></a-entity>
+        <a-entity planta-procedural position="0.25 2.0 5.5"></a-entity>
+
+        <!-- Fila Intermedia (Y = 4.2)[span_4](start_span)[span_4](end_span) -->
+        <a-entity planta-procedural position="0.25 4.2 -4.5"></a-entity>
+        <a-entity planta-procedural position="0.25 4.2 -2.5"></a-entity>
+        <a-entity planta-procedural position="0.25 4.2 -0.5"></a-entity>
+        <a-entity planta-procedural position="0.25 4.2 1.5"></a-entity>
+        <a-entity planta-procedural position="0.25 4.2 3.5"></a-entity>
+        <a-entity planta-procedural position="0.25 4.2 5.5"></a-entity>
+
+        <!-- Fila Superior (Y = 6.4)[span_5](start_span)[span_5](end_span) -->
+        <a-entity planta-procedural position="0.25 6.4 -4.5"></a-entity>
+        <a-entity planta-procedural position="0.25 6.4 -2.5"></a-entity>
+        <a-entity planta-procedural position="0.25 6.4 -0.5"></a-entity>
+        <a-entity planta-procedural position="0.25 6.4 1.5"></a-entity>
+        <a-entity planta-procedural position="0.25 6.4 3.5"></a-entity>
+        <a-entity planta-procedural position="0.25 6.4 5.5"></a-entity>
+          
+        <a-light type="point" color="#66ff99" intensity="1.5" distance="18" position="2 6 0"></a-light>
+      </a-entity>
+      
+      <a-light type="directional" color="#ffffff" intensity="1.6" position="0 9 -5" target="#lab-focus"></a-light>
+      <a-entity id="lab-focus" position="0 0 -5"></a-entity>
+      <a-light type="ambient" color="#454f54"></a-light>
+
+      <!-- Control de Cámara Interactiva (WASD + Mouse) -->
+      <a-entity id="rig" position="0 0 3">
+        <a-entity camera position="0 1.6 0" look-controls="pointerLockEnabled: true" wasd-controls></a-entity>
+      </a-entity>
+
+    </a-scene>
+  </body>
+</html>
